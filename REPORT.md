@@ -1,67 +1,60 @@
 # TrojanSAINT Replication Report
 
-## 1. Objective
+## 1. Goal
 
-This project replicates the core claim of TrojanSAINT: gate-level hardware Trojans can be localized as a node-classification problem by combining simple structural features, neighborhood aggregation, sampling, and validation-based threshold tuning. The target is a reproducible CPU implementation, not an unsupported claim of exact numerical reproduction.
+The goal of this assignment is to reproduce the main idea of TrojanSAINT. The paper treats a gate-level circuit as a graph and predicts whether every gate is normal or part of a hardware Trojan.
 
-## 2. Paper method mapped to this implementation
+I focused on making a version that can run on a normal computer. It follows the same general steps, but it is not the exact model used by the authors.
 
-| Paper component | Replication |
-|---|---|
-| Gate-level Verilog graph | Gates become nodes; driver-consumer nets create undirected edges |
-| Node features | Gate-family one-hot, structural degree features, PI/PO shortest distances |
-| GraphSAGE mean aggregation | Two successive mean-neighbor aggregations, concatenated with self features |
-| GraphSAINT random-walk sampler | Random roots followed for three steps to form training mini-batches |
-| Imbalanced node labels | Positive-class weighting capped at 50x for numerical stability |
-| Threshold tuning | 500 thresholds in [0.001, 0.5], maximizing mean(TPR,TNR) on validation |
-| Practical validation | The complete test design family is excluded from both train and validation |
-| Localization | Per-instance probability and predicted label are saved as JSON |
+## 2. Method
 
-## 3. Open-source substitutions and obstacles
+First, I parse each Verilog netlist. Gates are graph nodes and wires are graph edges. A gate is labeled as Trojan if its instance name contains `Trojan`, which is how the released benchmark files mark Trojan gates.
 
-No proprietary PDK or EDA tool is required because the authors released already flattened netlists. The original GitHub artifact has two blockers for exact replay: its GraphSAINT dependency is an unmaterialized git submodule in source archives, and the documented `DATE21.yaml` configuration is absent. The paper also reports selecting the best of six random seeds on a four-V100 cluster. This repository replaces that unavailable training stack with a compact NumPy model and records one fixed seed by default (`439`).
+The node features are:
 
-These choices make the result auditable and inexpensive, but the numerical results should not be compared as a bit-for-bit rerun of Table II. The correct comparison is methodological: whether graph context plus threshold tuning can recover Trojan nodes on unseen circuit families while retaining benign-node specificity.
+- one-hot encoded gate type
+- graph degree information
+- shortest distance to a primary input
+- shortest distance to a primary output
 
-## 4. Experimental protocol
+I calculate mean neighbor features for two hops. During training, random walks sample smaller groups of nodes. A weighted classifier is used because there are much fewer Trojan gates than normal gates.
 
-The supplied quick run uses three targets covering small, medium, and large graphs: `rs232t1000`, `s15850t100`, and `s35932t100`. For each target, all circuits sharing its prefix before `t` are excluded, three eligible circuits are sampled for validation, and the remainder are used for training. A threshold is chosen only from validation labels. The test circuit remains unseen until the final evaluation.
+The threshold is selected on three validation circuits between 0.001 and 0.5. For practical validation, circuits from the same family as the test circuit are removed from training and validation.
 
-The full command is:
+## 3. Results
 
-```bash
-python run_experiment.py --targets rs232t1000 s15850t100 s35932t100 --epochs 15
-```
+I ran a short experiment on three different circuit sizes using 15 epochs.
 
-The generated `results/metrics.csv` is the authoritative run record. TPR measures detected Trojan gates, TNR measures correctly rejected benign gates, and their mean is balanced accuracy.
+| Circuit | TPR | TNR | Balanced accuracy |
+|---|---:|---:|---:|
+| rs232t1000 | 0.462 | 0.698 | 0.580 |
+| s15850t100 | 0.923 | 0.872 | 0.898 |
+| s35932t100 | 0.467 | 0.987 | 0.727 |
+| Average | 0.617 | 0.852 | 0.735 |
 
-### Checked quick-run results
+The medium-size circuit result was good. The other two had high TNR but lower TPR, so the model missed some Trojan gates. The result files are in `results/metrics.csv` and `results/summary.json`.
 
-| Target | Nodes | Trojan nodes | Selected threshold | TPR | TNR | Balanced accuracy |
-|---|---:|---:|---:|---:|---:|---:|
-| rs232t1000 | 215 | 13 | 0.303 | 0.462 | 0.698 | 0.580 |
-| s15850t100 | 2,182 | 26 | 0.500 | 0.923 | 0.872 | 0.898 |
-| s35932t100 | 5,441 | 15 | 0.372 | 0.467 | 0.987 | 0.727 |
-| **Macro average** | - | - | - | **0.617** | **0.852** | **0.735** |
+The paper reports an average TPR/TNR of 0.78/0.85 for practical validation. My result should not be directly treated as the same experiment because my training model and hardware are different.
 
-These are fresh outputs from the exact command above, not values copied from the paper. The medium circuit is reproduced strongly; the two harder cross-family cases retain high specificity but lower sensitivity. That gap is consistent with the expected cost of replacing the original trainable GraphSAINT stack and six-seed best-run selection with a small fixed-seed CPU model. It is also why this report presents the result as a transparent replication rather than overstating agreement with the paper's 0.78/0.85 practical-validation average.
+## 4. Problems and substitutions
 
-## 5. Reproducibility
+The original GitHub source download does not include the contents of its GraphSAINT submodule. The mentioned `DATE21.yaml` configuration file is also missing. The paper used 4 Nvidia V100 GPUs and reported the best result from six random seeds, which I could not repeat locally.
 
-- Python 3.10+ and NumPy are the only runtime requirements.
-- The experiment and split RNGs are seeded.
-- Every test instance receives a saved probability and binary decision.
-- The script supports all 17 released benchmarks by omitting `--targets`.
-- Unit tests exercise parsing, Trojan labeling, graph construction, and feature generation.
+Because of this, I replaced the training backend with a small NumPy implementation. It still uses graph neighbor information, random-walk sampling, class weighting and validation threshold tuning. The included 17 TrustHub netlists are the files released by the original authors, so no commercial PDK was needed.
 
-## 6. Limitations
+## 5. Limitations
 
-1. This is a faithful compact adaptation, not the unpublished original configuration.
-2. Pin-direction inference uses common standard-cell output names; a new library may require extending `OUTPUT_PINS`.
-3. The lightweight classifier aggregates two-hop graph context but does not train the aggregation weights end-to-end as the original GraphSAINT/GraphSAGE stack does.
-4. The paper selects the best of six seeds; this repository defaults to one seed to avoid optimistic reporting.
-5. Exact Table II reproduction would require the missing configuration, exact software versions, and reported GPU environment.
+- The model is a simplified CPU version, not the exact GraphSAINT model.
+- The parser assumes common standard-cell output pin names.
+- Only one fixed random seed is used by default.
+- I ran a checked quick experiment on three targets. The script can run all 17 targets, but it takes longer.
 
-## 7. Conclusion
+## 6. Conclusion
 
-The repository provides a complete, inspectable reproduction path from raw gate-level netlists to localized predictions and quantitative metrics. It preserves the paper's most important experimental safeguards, documents every substitution, and is designed so that the original GraphSAINT backend can later be plugged in without changing the dataset or evaluation protocol.
+This project reproduces the full basic pipeline from Verilog parsing to per-gate prediction. The results show that graph information and threshold tuning can detect many Trojan gates, but the simplified model is less stable than the result reported in the paper.
+
+## References
+
+1. H. Lashen et al., "TrojanSAINT: Gate-Level Netlist Sampling-Based Inductive Learning for Hardware Trojan Detection," ISCAS 2023.
+2. Original code: <https://github.com/DfX-NYUAD/TrojanSAINT>
+3. GraphSAINT: <https://github.com/GraphSAINT/GraphSAINT>

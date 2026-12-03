@@ -1,33 +1,36 @@
-# TrojanSAINT - CPU-friendly replication
+# TrojanSAINT replication
 
-This repository reproduces the main experimental idea of **TrojanSAINT: Gate-Level Netlist Sampling-Based Inductive Learning for Hardware Trojan Detection** (ISCAS 2023): node-level hardware-Trojan detection on gate-level netlists, graph-neighborhood learning, random-walk sampling, class-imbalance handling, and validation-set threshold tuning.
+This is my replication of the paper **TrojanSAINT: Gate-Level Netlist Sampling-Based Inductive Learning for Hardware Trojan Detection**.
 
-## Reproduced components
+The original project uses GraphSAINT and GraphSAGE to find Trojan gates in gate-level Verilog netlists. I tried to reproduce the main pipeline with a smaller NumPy version which can run on a normal CPU.
 
-- Parses flattened gate-level Verilog into one graph per circuit (gates are nodes, nets induce edges).
-- Labels instances whose names contain `Trojan` as malicious, matching the released TrustHub artifacts.
-- Extracts gate-family one-hot features, degree features, and shortest-path distances to primary inputs/outputs.
-- Uses two-hop mean neighborhood aggregation (the GraphSAGE mean operator) and random-walk mini-batch sampling.
-- Uses a class-weighted node classifier and searches thresholds from 0.001 through 0.5 on validation circuits.
-- Implements the paper's practical split: no circuit from the test circuit's design family is allowed into training or validation.
-- Writes per-gate predictions plus TPR, TNR, and balanced accuracy.
+## What is included
 
-## Quick start
+- parse gate-level Verilog files into graphs
+- use gate type, degree and distance to input/output as features
+- use neighbor mean features (similar to GraphSAGE)
+- random-walk node sampling during training
+- tune the classification threshold on validation circuits
+- output TPR, TNR and predictions for each gate
 
-Only Python 3.10+ and NumPy are required.
+The `data/netlists` folder contains the 17 netlists released by the paper authors.
+
+## Run
+
+Python 3.10+ is recommended.
 
 ```bash
-python -m pip install -r requirements.txt
+pip install -r requirements.txt
 python run_experiment.py --targets rs232t1000 s15850t100 s35932t100 --epochs 15
 ```
 
-Run all 17 released benchmarks with the default 40 epochs:
+To run all netlists:
 
 ```bash
 python run_experiment.py
 ```
 
-Outputs are written to `results/metrics.csv`, `results/summary.json`, and one per-node JSON file per target. The repository includes a checked quick-run result for three circuit scales.
+The result files will be saved in `results/`.
 
 ## Test
 
@@ -35,26 +38,18 @@ Outputs are written to `results/metrics.csv`, `results/summary.json`, and one pe
 python -m unittest discover -s tests
 ```
 
-## Repository structure
+## Files
 
-```text
-trojansaint/
-  netlist.py          Verilog parser and paper-aligned features
-  model.py            random-walk sampler, graph aggregation, classifier
-data/netlists/        17 netlists released by the original authors
-results/              reproducible quick-run outputs
-run_experiment.py     practical-validation experiment driver
-REPORT.md             method, results, limitations, and source mapping
-```
+- `trojansaint/netlist.py`: Verilog parser and feature extraction
+- `trojansaint/model.py`: graph features, sampler and classifier
+- `run_experiment.py`: training and evaluation script
+- `REPORT.md`: short report and results
 
-## Important replication note
+## Note
 
-The original repository's `GraphSAINT` directory is a git submodule and is empty in GitHub source archives. Its README also refers to `DATE21.yaml`, which is not present. This implementation therefore uses a transparent NumPy substitute rather than claiming bit-for-bit reproduction. The substitute preserves the paper's central graph aggregation, random-walk sampling, class weighting, threshold tuning, and practical-validation protocol, while running on a CPU without commercial tools or a 4x V100 cluster.
+This is not an exact reproduction of the paper results. The original GitHub repository has an empty GraphSAINT submodule in the downloaded source and the README mentions `DATE21.yaml`, but that file is missing. The paper also used 4 V100 GPUs and selected the best of six seeds. I did not have that environment, so I used a lightweight CPU implementation and one fixed seed.
 
-## Sources and attribution
+Original paper/code:
 
-- Paper: H. Lashen, L. Alrahis, J. Knechtel, and O. Sinanoglu, "TrojanSAINT: Gate-Level Netlist Sampling-Based Inductive Learning for Hardware Trojan Detection," ISCAS 2023, arXiv:2301.11804.
-- Original code and released netlists: <https://github.com/DfX-NYUAD/TrojanSAINT>
-- GraphSAINT: H. Zeng et al., ICLR 2020, <https://github.com/GraphSAINT/GraphSAINT>
-
-The implementation in this repository is MIT-licensed. The included benchmark netlists are redistributed from the authors' public artifact for academic replication; their original provenance and terms remain applicable.
+- arXiv:2301.11804
+- <https://github.com/DfX-NYUAD/TrojanSAINT>
